@@ -376,6 +376,8 @@ function hucre(i, alan, d) {
   }
   if (alan === 'riskli_rapor' && !i.riskli_rapor && i.riskli_kontrol)
     return `<button class="dd soru${ek}" data-dd="riskli_rapor" title="Riskli rapor: kontrol edilecek${notBaslik} (tıklayın)">?</button>`;
+  if (alan === 'riskli_rapor' && !i.riskli_rapor)
+    return `<button class="dd yok${ek}" data-dd="riskli_rapor" title="Riskli rapor: yok${notBaslik} (tıklayın)">${ikon('carpi')}</button>`;
   if (alan === 'sondaj' && !i.sondaj && i.sondaja_atildi)
     return `<button class="dd atildi${ek}" data-dd="sondaj" title="Sondaja atıldı, sonucu bekleniyor${notBaslik} (tıklayın)">${ikon('saat')}</button>`;
   const beklenen = {          // eksikse kırmızı görünsün mü? (henüz sırası gelmeyen adım gri kalır)
