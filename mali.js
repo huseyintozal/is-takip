@@ -674,33 +674,55 @@ function sondajsizBagla(yenile, kok = document) {
   $$('.sondajsizSec', kok).forEach(k => k.onchange = () => { depoYaz('maliSondajsiz', k.checked); yenile(); });
 }
 /* İki kez yazılmış olabilecek işler: aynı işveren + aynı ada/parsel (parsel yoksa aynı mal sahibi) */
-const ciftNorm = v => katla(String(v ?? '')).replace(/\s+/g, '').replace(/^(-|—|0)$/, '');
+const ciftNorm = v => katla(String(v ?? '')).replace(/PARSEL|ADA/g, '').replace(/[^A-Z0-9]/g, '').replace(/^0+$/, '');
+const ciftMah = v => katla(String(v ?? '')).replace(/\b(MAHALLESI|MAHALLE|MAH)\b\.?/g, '').replace(/[^A-Z0-9]/g, '');
+/* Aynı işin iki kaydı olabilecekler (gevşek eşleştirme; yanlış eşleşen "Ayrı işler" ile ayrılır):
+   - aynı işveren + aynı parsel (ada aynı ya da birinde boş)
+   - aynı işveren + aynı mal sahibi
+   - işveren farklı yazılmış olsa da aynı mahalle + ada + parsel */
 function ciftIsGruplari() {
   const degil = new Set(depoOku('ciftDegil', []));
-  const gruplar = new Map();
-  for (const i of maliIsler()) {
-    const isv = ik(i.isveren), parsel = ciftNorm(i.parsel);
+  const isler = maliIsler();
+  const ata = new Map(isler.map(i => [i.id, i.id]));
+  const kok = x => { while (ata.get(x) !== x) { ata.set(x, ata.get(ata.get(x))); x = ata.get(x); } return x; };
+  const birles = (x, y) => { x = kok(x); y = kok(y); if (x !== y) ata.set(y, x); };
+  const neden = new Map();
+  const kova = new Map();
+  const koy = (k, i, n) => { if (!kova.has(k)) kova.set(k, []); kova.get(k).push([i, n]); };
+  for (const i of isler) {
+    const isv = ik(i.isveren), p = ciftNorm(i.parsel), a = ciftNorm(i.ada), m = ciftMah(i.mahalle);
     const ms = katla(i.mal_sahibi || '').replace(/[^A-Z0-9]/g, '');
-    const anahtar = parsel ? `${isv}|${ciftNorm(i.ada)}|${parsel}` : ms.length >= 4 ? `${isv}|ms|${ms}` : '';
-    if (!anahtar) continue;
-    if (!gruplar.has(anahtar)) gruplar.set(anahtar, []);
-    gruplar.get(anahtar).push(i);
+    if (p) koy(`P|${isv}|${p}`, i, 'aynı parsel');
+    if (ms.length >= 4) koy(`M|${isv}|${ms}`, i, 'aynı mal sahibi');
+    if (p && a && m) koy(`G|${m}|${a}|${p}`, i, 'aynı mahalle/ada/parsel');
   }
-  return [...gruplar.entries()].filter(([a, l]) => l.length > 1 && !degil.has(a + '#' + l.map(i => i.id).sort().join(',')))
-    .map(([anahtar, isler]) => ({ anahtar, imza: anahtar + '#' + isler.map(i => i.id).sort().join(','), isler: isler.sort((a, b) => (!!a.mali_kayit - !!b.mali_kayit) || String(a.olusturma || '').localeCompare(String(b.olusturma || ''))) }))
-    .sort((a, b) => trSirala(isverenAdi(ik(a.isler[0].isveren)), isverenAdi(ik(b.isler[0].isveren))));
+  for (const [k, l] of kova) {
+    if (l.length < 2) continue;
+    for (let x = 0; x < l.length; x++) for (let y = x + 1; y < l.length; y++) {
+      const [i, n] = l[x], [j] = l[y];
+      if (k[0] === 'P') { const a1 = ciftNorm(i.ada), a2 = ciftNorm(j.ada); if (a1 && a2 && a1 !== a2) continue; }
+      birles(i.id, j.id);
+      [i.id, j.id].forEach(id => { if (!neden.has(id)) neden.set(id, new Set()); neden.get(id).add(n); });
+    }
+  }
+  const gruplar = new Map();
+  for (const i of isler) { const r = kok(i.id); if (!gruplar.has(r)) gruplar.set(r, []); gruplar.get(r).push(i); }
+  return [...gruplar.values()].filter(l => l.length > 1).map(l => {
+    const imza = l.map(i => i.id).sort().join(',');
+    return { imza, neden: [...new Set(l.flatMap(i => [...(neden.get(i.id) || [])]))], isler: l.sort((a, b) => (!!a.mali_kayit - !!b.mali_kayit) || String(a.olusturma || '').localeCompare(String(b.olusturma || ''))) };
+  }).filter(g => !degil.has(g.imza)).sort((a, b) => trSirala(isverenAdi(ik(a.isler[0].isveren)), isverenAdi(ik(b.isler[0].isveren))));
 }
 function ciftIslerSayfasi() {
   const gruplar = ciftIsGruplari();
   sayfaYaz(`<div class="ust"><a class="geri" href="#/mali">${ikon('geri')}</a><div><h1>İki kez yazılmış işler</h1>
-      <div class="alt">${gruplar.length ? `${gruplar.length} grup · aynı işveren ve aynı ada/parsel (parsel yoksa aynı mal sahibi)` : 'Çift kayıt bulunmadı'}</div></div></div>
+      <div class="alt">${gruplar.length ? `${gruplar.length} grup · aynı parsel, aynı mal sahibi ya da aynı mahalle/ada/parsel` : 'Çift kayıt bulunmadı'}</div></div></div>
     <div class="ipucu" style="margin-bottom:12px">Fazla olanı <b>Sil</b> ile silin: o kayda bağlı ödemeler gruptaki diğer kayda aktarılır. Gerçekten ayrı iş ise <b>Ayrı işler</b> deyin, bir daha sorulmaz.</div>
     <div class="yigin">${gruplar.map((g, n) => `<div class="kart"><div class="kart-bas"><h2>${esc(isverenAdi(ik(g.isler[0].isveren)))}</h2>
-        <span class="aciklama">${esc(adaParsel(g.isler[0]))}</span><div style="flex:1"></div>
+        <span class="aciklama">${esc(g.neden.join(' · '))}</span><div style="flex:1"></div>
         <button class="dugme kucuk hayalet" data-ayri="${n}">Ayrı işler</button></div>
-      <div class="tablo-kap"><table class="veri mali-tablo"><thead><tr><th>Mal sahibi</th><th>Mahalle</th><th>Ada/Parsel</th><th>Kayıt</th><th class="sag">Bedel</th><th class="sag">Alınan</th><th></th></tr></thead>
+      <div class="tablo-kap"><table class="veri mali-tablo"><thead><tr><th>Mal sahibi</th><th>İşveren</th><th>Mahalle</th><th>Ada/Parsel</th><th>Kayıt</th><th class="sag">Bedel</th><th class="sag">Alınan</th><th></th></tr></thead>
       <tbody>${g.isler.map(i => { const al = isAlinan(i.id); return `<tr><td>${i.mali_kayit ? esc(i.mal_sahibi || '—') : `<a class="ms" href="${isHash(i)}">${esc(i.mal_sahibi || '—')}</a>`}</td>
-        <td>${esc(i.mahalle || '')}</td><td>${esc(adaParsel(i))}</td>
+        <td>${esc(i.isveren || '')}</td><td>${esc(i.mahalle || '')}</td><td>${esc(adaParsel(i))}</td>
         <td>${i.mali_kayit ? '<span class="etiket">Geçmiş kayıt (yalnız mali)</span>' : '<span class="etiket yesil">İş takibinde</span>'}<div class="kucuk-yazi soluk">${esc(i.olusturma ? new Date(i.olusturma).toLocaleDateString('tr-TR') : '')}</div></td>
         <td class="sag">${tl(isMali(i).bedel.tutar)}</td><td class="sag">${al ? tl(al) : '<span class="soluk">—</span>'}</td>
         <td class="sag"><button class="dugme kucuk hayalet tehlike" data-ciftsil="${n}|${esc(i.id)}">${ikon('sil')}Sil</button></td></tr>`; }).join('')}</tbody></table></div></div>`).join('')
@@ -754,7 +776,7 @@ async function maliSayfasi(rest) {
   const fiyatsiz = isverenler_.reduce((t, x) => t + x.fiyatsiz, 0);
   const sekme = MALI.sekme;
   sayfaYaz(`<div class="ust"><div><h1>Mali takip</h1><div class="alt">İşveren alacakları, laboratuvar ve sondajcı borçları</div></div>
-      <div class="bosluk"></div>${sondajsizKutusu(haric, sondajsizToplam)}<button class="dugme" id="maliExcelVer">${ikon('indir')}Firma hesaplarını Excel'e ver</button><a class="dugme" href="#/mali/aktar">${ikon('yukle')}Excel hesaplarını aktar</a></div>
+      <div class="bosluk"></div>${sondajsizKutusu(haric, sondajsizToplam)}<a class="dugme" href="#/mali/cift">${ikon('ara')}Çift kayıtlar</a><button class="dugme" id="maliExcelVer">${ikon('indir')}Firma hesaplarını Excel'e ver</button><a class="dugme" href="#/mali/aktar">${ikon('yukle')}Excel hesaplarını aktar</a></div>
     <div class="ozet-kutular mali-kutular">
       <div class="kart ozet-kutu"><div class="simge turuncu">${ikon('lira')}</div><div><div class="sayi">${tl(toplamAlacak)}</div><div class="baslik">İşverenlerden alacak${haric ? `<div class="kucuk-yazi soluk">sondajı yapılmayanlar hariç · tümü ${tl([...tumKalan.values()].reduce((t, k) => t + Math.max(0, k), 0))}</div>` : ''}</div></div></div>
       <div class="kart ozet-kutu"><div class="simge yesil">${ikon('para')}</div><div><div class="sayi">${tl(alinanDonem)}</div><div class="baslik"><select id="maliDonem" class="donem-sec" title="Dönem">${Object.entries(DONEMLER).map(([k, v]) => `<option value="${k}" ${k === donem ? 'selected' : ''}>${v} alınan</option>`).join('')}</select></div></div></div>
