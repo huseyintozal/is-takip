@@ -701,7 +701,7 @@ async function maliSayfasi(rest) {
   const fiyatsiz = isverenler_.reduce((t, x) => t + x.fiyatsiz, 0);
   const sekme = MALI.sekme;
   sayfaYaz(`<div class="ust"><div><h1>Mali takip</h1><div class="alt">İşveren alacakları, laboratuvar ve sondajcı borçları</div></div>
-      <div class="bosluk"></div><button class="dugme" id="maliExcelVer">${ikon('indir')}Firma hesaplarını Excel'e ver</button><a class="dugme" href="#/mali/aktar">${ikon('yukle')}Excel hesaplarını aktar</a></div>
+      <div class="bosluk"></div>${sondajsizKutusu(haric, sondajsizToplam)}<button class="dugme" id="maliExcelVer">${ikon('indir')}Firma hesaplarını Excel'e ver</button><a class="dugme" href="#/mali/aktar">${ikon('yukle')}Excel hesaplarını aktar</a></div>
     <div class="ozet-kutular mali-kutular">
       <div class="kart ozet-kutu"><div class="simge turuncu">${ikon('lira')}</div><div><div class="sayi">${tl(toplamAlacak)}</div><div class="baslik">İşverenlerden alacak${haric ? `<div class="kucuk-yazi soluk">sondajı yapılmayanlar hariç · tümü ${tl([...tumKalan.values()].reduce((t, k) => t + Math.max(0, k), 0))}</div>` : ''}</div></div></div>
       <div class="kart ozet-kutu"><div class="simge yesil">${ikon('para')}</div><div><div class="sayi">${tl(alinanDonem)}</div><div class="baslik"><select id="maliDonem" class="donem-sec" title="Dönem">${Object.entries(DONEMLER).map(([k, v]) => `<option value="${k}" ${k === donem ? 'selected' : ''}>${v} alınan</option>`).join('')}</select></div></div></div>
@@ -717,11 +717,12 @@ async function maliSayfasi(rest) {
     <div id="maliIcerik"></div>`);
   $$('[data-sekme]').forEach(b => b.onclick = () => { MALI.sekme = b.dataset.sekme; maliSayfasi([]); });
   $('#maliExcelVer').onclick = () => maliExcel(tumIsverenler().map(a => isverenOzet(a)).sort((a, b) => trSirala(a.ad, b.ad)).map(x => x.anahtar), `Mali takip ${bugun()}${haric ? ' (sondajı yapılanlar)' : ''}.xlsx`);
+  sondajsizBagla(() => maliSayfasi([]));
   $('#maliDonem').onchange = e => { depoYaz('maliDonem', e.target.value); maliSayfasi([]); };
   const kutu = $('#maliIcerik');
   if (sekme === 'isveren') {
     kutu.innerHTML = `<div class="kart"><div class="kart-bas"><h2>İşverenler</h2><span class="aciklama">Programa girmemiş eski alacakları "Mevcut alacakları gir" ile ekleyin</span>
-        <div style="flex:1"></div>${sondajsizKutusu(haric, sondajsizToplam)}<button class="dugme" id="devirGir">${ikon('arti')}Mevcut alacakları gir</button></div>
+        <div style="flex:1"></div><button class="dugme" id="devirGir">${ikon('arti')}Mevcut alacakları gir</button></div>
       <div class="tablo-kap"><table class="veri mali-tablo"><thead><tr>
         <th>İşveren</th><th class="sag">İş</th><th style="width:150px">İş başı fiyat</th><th class="sag">Toplam bedel</th><th class="sag">Alınan</th><th class="sag">Kalan</th>${haric ? '<th class="sag">Sondajı yapılmayan</th>' : ''}<th></th></tr></thead>
       <tbody>${isverenler_.map(x => `<tr data-isveren="${esc(x.anahtar)}">
@@ -733,8 +734,8 @@ async function maliSayfasi(rest) {
         <td class="sag"><button class="dugme kucuk" data-tahsil="${esc(x.anahtar)}">${ikon('arti')}Ödeme al</button></td></tr>`).join('')}</tbody>
       <tfoot><tr><td><b>Toplam</b></td><td class="sag">${isverenler_.reduce((t, x) => t + x.isler.length, 0)}</td><td></td>
         <td class="sag"><b>${tl(isverenler_.reduce((t, x) => t + x.bedel, 0))}</b></td><td class="sag"><b>${tl(isverenler_.reduce((t, x) => t + x.alinan, 0))}</b></td>
-        <td class="sag"><b>${tl(isverenler_.reduce((t, x) => t + x.kalan, 0))}</b></td>${haric ? `<td class="sag"><b>${isverenler_.reduce((t, x) => t + x.cikan.length, 0)} iş</b><div class="kucuk-yazi soluk">${tl(isverenler_.reduce((t, x) => t + x.cikanBedel, 0))}</div></td>` : ''}<td></td></tr></tfoot></table></div></div>`;
-    sondajsizBagla(() => maliSayfasi([]), kutu);
+        <td class="sag"><b>${tl(isverenler_.reduce((t, x) => t + x.kalan, 0))}</b>${haric ? `<div class="kucuk-yazi soluk">tümü ${tl([...tumKalan.values()].reduce((t, k) => t + k, 0))}</div>` : ''}</td>${haric ? `<td class="sag"><b>${isverenler_.reduce((t, x) => t + x.cikan.length, 0)} iş</b><div class="kucuk-yazi soluk">${tl(isverenler_.reduce((t, x) => t + x.cikanBedel, 0))}</div></td>` : ''}<td></td></tr></tfoot></table></div></div>`;
+
     $$('[data-fiyat]', kutu).forEach(g => g.onchange = async () => {
       const n = tutarOku(g.value);
       if (g.value.trim() && n === null) return bildir('Geçerli bir fiyat yazın', 'hata');
