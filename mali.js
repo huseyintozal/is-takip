@@ -146,15 +146,22 @@ const devirMi = h => h.tur === 'tahsilat' && Number(h.tutar) < 0;
 // Tedarikçiye önceki borç / elle eklenen borç (özalit faturası vb.): 'odeme' türünde EKSİ tutar
 const borcEkMi = h => h.tur === 'odeme' && Number(h.tutar) < 0;
 const tumIsverenler = () => [...new Set([...isverenler(), ...carilerTur('isveren').map(c => c.anahtar)])].sort(trSirala);
-function isverenOzet(anahtar) {
-  const isler = maliIsler().filter(i => ik(i.isveren) === anahtar);
+/* Sondajı henüz yapılmamış iş (geçmiş/biten iş ve ödemesi alınmaya başlanmış iş sayılmaz): müşteriden istemek için erken */
+const sondajYok = i => !i.mali_kayit && !i.sondaj && !isDurumu(i).bitti && !isAlinan(i.id);
+const sondajsizCikar = () => !!depoOku('maliSondajsiz', false);
+/* haric: sondajı yapılmayan işler toplamdan çıkarılır (yine de "cikan" listesinde döner) */
+function isverenOzet(anahtar, haric = false) {
+  const hepsi = maliIsler().filter(i => ik(i.isveren) === anahtar);
+  const cikan = haric ? hepsi.filter(sondajYok) : [];
+  const isler = haric ? hepsi.filter(i => !sondajYok(i)) : hepsi;
   const c = isverenCari(anahtar);
   const bedel = isler.reduce((t, i) => t + isMali(i).bedel.tutar, 0);
   const fiyatsiz = isler.filter(i => isMali(i).bedel.kaynak === 'yok').length;
   const hr = c ? cariHareketleri(c.id).filter(h => h.tur === 'tahsilat') : [];
   const alinan = hr.filter(h => !devirMi(h)).reduce((t, h) => t + Number(h.tutar), 0);
   const devir = hr.filter(devirMi).reduce((t, h) => t - Number(h.tutar), 0);
-  return { anahtar, ad: (c && !isler.length) ? c.ad : isverenAdi(anahtar), cari: c, isler, isBedeli: bedel, devir, bedel: bedel + devir, alinan, kalan: bedel + devir - alinan, fiyatsiz };
+  return { anahtar, ad: (c && !hepsi.length) ? c.ad : isverenAdi(anahtar), cari: c, isler, isBedeli: bedel, devir, bedel: bedel + devir, alinan, kalan: bedel + devir - alinan, fiyatsiz,
+    haric, cikan, cikanBedel: cikan.reduce((t, i) => t + isMali(i).bedel.tutar, 0), sondajsizSay: haric ? cikan.length : hepsi.filter(sondajYok).length };
 }
 function tedarikciOzet(c) {
   const alan = c.tur === 'lab' ? 'lab' : 'sondaj';
@@ -406,7 +413,7 @@ function gecmisIsPenceresi(anahtar) {
 }
 /* Müşteriye gönderilecek cari hesap ekstresi: yazdır › "PDF olarak kaydet" */
 function cariEkstre(anahtar) {
-  const x = isverenOzet(anahtar);
+  const x = isverenOzet(anahtar, sondajsizCikar());
   const hr = x.cari ? cariHareketleri(x.cari.id).filter(h => h.tur === 'tahsilat') : [];
   const devirler = hr.filter(devirMi), odemeler = hr.filter(h => !devirMi(h));
   const satirIs = x.isler.map((i, n) => { const m = isMali(i); const al = isAlinan(i.id);
@@ -435,6 +442,8 @@ function cariEkstre(anahtar) {
       ${x.devir ? `<tr><td>Önceki bakiye</td><td class="s">${tl(x.devir)}</td></tr>` : ''}
       <tr><td>İş bedelleri toplamı</td><td class="s">${tl(x.isBedeli)}</td></tr><tr><td>Alınan ödemeler</td><td class="s">− ${tl(x.alinan)}</td></tr></tbody>
       <tfoot><tr><td>${x.kalan < 0 ? 'Fazla ödenen' : 'Kalan borç'}</td><td class="s">${tl(Math.abs(x.kalan))}</td></tr></tfoot></table>
+    ${x.cikan.length ? `<h2>Sondajı henüz yapılmayan işler (${x.cikan.length}) — bu hesaba katılmadı</h2><table><thead><tr><th>#</th><th>Mal sahibi</th><th>Mahalle</th><th>Ada/Parsel</th><th>Durum</th></tr></thead>
+      <tbody>${x.cikan.map((i, n) => `<tr><td>${n + 1}</td><td>${esc(i.mal_sahibi || '—')}</td><td>${esc(i.mahalle || '')}</td><td>${esc(adaParsel(i))}</td><td>${esc(isDurumu(i).asama.ad)}</td></tr>`).join('')}</tbody></table>` : ''}
   </body></html>`;
   // telefonda yeni sekmede, bilgisayarda gizli çerçevede yazdır (Yazdır › "PDF olarak kaydet")
   if (/iPhone|iPad|Android/i.test(navigator.userAgent)) {
@@ -527,7 +536,7 @@ function isRaporMetni(i) {
   const ap = i.ada && !/^(-|0)$/.test(String(i.ada).trim()) ? `${i.ada} ADA ${i.parsel} PARSEL` : `${i.parsel} PARSEL`;
   return [mah ? mah + ' MAH' : '', i.parsel ? ap : '', i.mal_sahibi || ''].filter(Boolean).join(' ');
 }
-function maliExcel(anahtarlar, dosyaAdi) {
+function maliExcel(anahtarlar, dosyaAdi, haric = sondajsizCikar()) {
   const tarihD = t => { if (!t) return null; const d = new Date(String(t).length <= 10 ? t + 'T12:00:00' : t); return isNaN(d) ? null : d; };
   const T = { ana: '0F766E', acik: 'E6F4F1', zebra: 'F8FAFC', gri: '6B7280', koyu: '0F172A', turuncu: 'C2410C', turuncuAcik: 'FFF7ED', yesil: '15803D', yesilAcik: 'F0FDF4', sari: 'FEFCE8', cizgi: 'E5E7EB' };
   const st = (o) => Object.assign({ kenar: 'ince' }, o);
@@ -540,7 +549,7 @@ function maliExcel(anahtarlar, dosyaAdi) {
   const ozetler = [];
   const sayfalar = [];
   for (const a of anahtarlar) {
-    const x = isverenOzet(a);
+    const x = isverenOzet(a, haric);
     if (!x.isler.length && !x.bedel && !x.alinan) continue;
     ozetler.push(x);
     const hr = x.cari ? cariHareketleri(x.cari.id).filter(h => h.tur === 'tahsilat') : [];
@@ -551,7 +560,7 @@ function maliExcel(anahtarlar, dosyaAdi) {
     kayitlar.sort((p, q) => p.sira - q.sira || (p.t && q.t ? p.t - q.t : p.t ? 1 : q.t ? -1 : 0));
     const satirlar = [
       [{ v: `${x.ad}  —  CARİ HESAP`, s: baslikSt }, { v: '', s: baslikSt }, { v: '', s: baslikSt }, { v: '', s: baslikSt }],
-      [{ v: `Rapor tarihi: ${tarihStr}   ·   ${x.isler.length} iş   ·   ${hr.filter(h => !devirMi(h)).length} ödeme`, s: altBaslikSt }],
+      [{ v: `Rapor tarihi: ${tarihStr}   ·   ${x.isler.length} iş   ·   ${hr.filter(h => !devirMi(h)).length} ödeme${x.cikan.length ? `   ·   sondajı yapılmayan ${x.cikan.length} iş hesaba katılmadı` : ''}`, s: altBaslikSt }],
       [],
       [{ v: 'İŞ SAYISI', s: kpiEtiket() }, { v: 'TOPLAM BEDEL', s: kpiEtiket() }, { v: 'ALINAN', s: kpiEtiket() }, { v: x.kalan < 0 ? 'FAZLA ÖDEME' : 'KALAN BORÇ', s: kpiEtiket() }],
       [{ v: x.isler.length, s: kpiDeger(T.koyu, 'sayi') }, { v: x.bedel, s: kpiDeger(T.ana) }, { v: x.alinan, s: kpiDeger(T.yesil) }, { v: Math.abs(x.kalan), s: kpiDeger(x.kalan > 0 ? T.turuncu : T.yesil) }],
@@ -569,6 +578,9 @@ function maliExcel(anahtarlar, dosyaAdi) {
       [null, { v: x.kalan < 0 ? 'FAZLA ÖDEME' : 'KALAN BORÇ', s: { b: true, sz: 13, hiza: 'right', kenar: 'ince', dolgu: T.turuncuAcik, renk: T.turuncu } }, { v: '', s: st({ dolgu: T.turuncuAcik }) }, { v: Math.abs(x.kalan), s: st({ b: true, sz: 13, fmt: 'para', dolgu: T.turuncuAcik, renk: x.kalan > 0 ? T.turuncu : T.yesil }) }],
     ];
     const son = satirlar.length;
+    if (x.cikan.length) satirlar.push([], [], [{ v: `SONDAJI HENÜZ YAPILMAYAN İŞLER (${x.cikan.length})  —  BU HESABA KATILMADI`, s: { b: true, renk: T.gri, dolgu: 'F3F4F6' } }, { v: '', s: { dolgu: 'F3F4F6' } }, { v: '', s: { dolgu: 'F3F4F6' } }, { v: '', s: { dolgu: 'F3F4F6' } }],
+      ...x.cikan.map(i => { const d = isDurumu(i); return [tarihD(i.olusturma) ? { v: tarihD(i.olusturma), s: st({ fmt: 'tarih', hiza: 'center', renk: T.gri }) } : { v: '', s: st({}) },
+        { v: isRaporMetni(i) + `  ·  ${d.asama.ad}`, s: st({ sar: true, renk: T.gri }) }, { v: isMali(i).bedel.tutar || null, s: st({ fmt: 'para', renk: T.gri, i: true }) }, { v: '', s: st({}) }]; }));
     sayfalar.push({ ad: x.ad, genislik: [13, 56, 18, 18], satirlar, birlestir: ['A1:D1', 'A2:D2', `B${son}:C${son}`], yukseklik: { 1: 40, 2: 20, 4: 18, 5: 30, 7: 22, [son]: 26 },
       dondur: 7, izgaraYok: true, sekmeRengi: x.kalan > 0 ? 'F59E0B' : '10B981' });
   }
@@ -579,7 +591,7 @@ function maliExcel(anahtarlar, dosyaAdi) {
     const bas = 8;                                             // tablonun ilk veri satırı
     const satirlar = [
       [{ v: 'MALİ TAKİP  —  FİRMA HESAPLARI', s: baslikSt }, ...Array(6).fill({ v: '', s: baslikSt })],
-      [{ v: `Rapor tarihi: ${tarihStr}   ·   ${sirali.length} firma   ·   ${sirali.reduce((t, x) => t + x.isler.length, 0)} iş`, s: altBaslikSt }],
+      [{ v: `Rapor tarihi: ${tarihStr}   ·   ${sirali.length} firma   ·   ${sirali.reduce((t, x) => t + x.isler.length, 0)} iş${haric ? `   ·   sondajı yapılmayan ${sirali.reduce((t, x) => t + x.cikan.length, 0)} iş hesaba katılmadı` : ''}`, s: altBaslikSt }],
       [],
       [null, { v: 'TOPLAM İŞ BEDELİ', s: kpiEtiket() }, { v: 'TAHSİL EDİLEN', s: kpiEtiket() }, { v: '', s: kpiEtiket() }, { v: 'KALAN ALACAK', s: kpiEtiket() }, { v: '', s: kpiEtiket() }, { v: 'TAHSİLAT ORANI', s: kpiEtiket() }],
       [null, { v: tB, s: kpiDeger(T.ana) }, { v: tA, s: kpiDeger(T.yesil) }, { v: '', s: kpiDeger(T.yesil) }, { v: tK, s: kpiDeger(T.turuncu) }, { v: '', s: kpiDeger(T.turuncu) }, { v: tB ? tA / tB : 0, s: kpiDeger(T.koyu, 'yuzde') }],
@@ -616,6 +628,14 @@ async function hareketSil(id) {
 // ------------------------------------------------------------------ sayfalar
 const kalanEtiket = (n, alacak = true) => n > 0.004 ? `<span class="etiket ${alacak ? 'turuncu' : 'kirmizi'}">${tl(n)}</span>`
   : n < -0.004 ? `<span class="etiket vurgu" title="Fazla ödeme">${tl(-n)} fazla</span>` : '<span class="etiket yesil">Kapandı</span>';
+/* "Sondajı yapılmayanları çıkar" anahtarı: seçim hatırlanır; Excel ve PDF de buna göre çıkar */
+function sondajsizKutusu(haric, say) {
+  return `<label class="secim sondajsiz-sec" title="Sondajı henüz yapılmamış işler müşteriden istenecek tutara katılmaz (ödemesi alınmaya başlanmış iş çıkarılmaz)">
+    <input type="checkbox" class="sondajsizSec" ${haric ? 'checked' : ''}> Sondajı yapılmayanları çıkar${say ? ` <span class="etiket">${say}</span>` : ''}</label>`;
+}
+function sondajsizBagla(yenile, kok = document) {
+  $$('.sondajsizSec', kok).forEach(k => k.onchange = () => { depoYaz('maliSondajsiz', k.checked); yenile(); });
+}
 function maliKurulumKutusu() {
   return `<div class="kutu uyari">${ikon('uyari')}<div><b>Mali takip henüz kurulmamış.</b> Supabase'de SQL Editor'de <b>kurulum_mali.sql</b>'i çalıştırıp sayfayı yenileyin.</div></div>`;
 }
@@ -627,7 +647,10 @@ async function maliSayfasi(rest) {
   if (rest[0] === 'aktar') return maliAktarSayfasi();
   if (rest[0] === 'isveren' && rest[1]) return isverenHesapSayfasi(ik(rest[1]));
   if (rest[0] === 'cari' && rest[1]) return tedarikciSayfasi(rest[1]);
-  const isverenler_ = tumIsverenler().map(isverenOzet).sort((a, b) => b.kalan - a.kalan || trSirala(a.ad, b.ad));
+  const haric = sondajsizCikar();
+  const isverenler_ = tumIsverenler().map(a => isverenOzet(a, haric)).sort((a, b) => b.kalan - a.kalan || trSirala(a.ad, b.ad));
+  const tumKalan = haric ? new Map(tumIsverenler().map(a => [a, isverenOzet(a).kalan])) : null;
+  const sondajsizToplam = isverenler_.reduce((t, x) => t + x.sondajsizSay, 0);
   const tedarik = TEDARIK_TURLERI.flatMap(t => carilerTur(t)).map(tedarikciOzet);
   const toplamAlacak = isverenler_.reduce((t, x) => t + Math.max(0, x.kalan), 0);
   // alınan ödemeler: seçilen döneme göre (bu ay, geçen ay, son 3 ay, bu yıl, geçen yıl, tümü)
@@ -643,7 +666,7 @@ async function maliSayfasi(rest) {
   sayfaYaz(`<div class="ust"><div><h1>Mali takip</h1><div class="alt">İşveren alacakları, laboratuvar ve sondajcı borçları</div></div>
       <div class="bosluk"></div><button class="dugme" id="maliExcelVer">${ikon('indir')}Firma hesaplarını Excel'e ver</button><a class="dugme" href="#/mali/aktar">${ikon('yukle')}Excel hesaplarını aktar</a></div>
     <div class="ozet-kutular mali-kutular">
-      <div class="kart ozet-kutu"><div class="simge turuncu">${ikon('lira')}</div><div><div class="sayi">${tl(toplamAlacak)}</div><div class="baslik">İşverenlerden alacak</div></div></div>
+      <div class="kart ozet-kutu"><div class="simge turuncu">${ikon('lira')}</div><div><div class="sayi">${tl(toplamAlacak)}</div><div class="baslik">İşverenlerden alacak${haric ? `<div class="kucuk-yazi soluk">sondajı yapılmayanlar hariç · tümü ${tl([...tumKalan.values()].reduce((t, k) => t + Math.max(0, k), 0))}</div>` : ''}</div></div></div>
       <div class="kart ozet-kutu"><div class="simge yesil">${ikon('para')}</div><div><div class="sayi">${tl(alinanDonem)}</div><div class="baslik"><select id="maliDonem" class="donem-sec" title="Dönem">${Object.entries(DONEMLER).map(([k, v]) => `<option value="${k}" ${k === donem ? 'selected' : ''}>${v} alınan</option>`).join('')}</select></div></div></div>
       <div class="kart ozet-kutu"><div class="simge vurgu">${ikon('deney')}</div><div><div class="sayi">${tl(borc('lab'))}</div><div class="baslik">Laboratuvara borç</div></div></div>
       <div class="kart ozet-kutu"><div class="simge">${ikon('saat')}</div><div><div class="sayi">${tl(borc('sondaj'))}</div><div class="baslik">Sondajcıya borç</div></div></div>
@@ -656,23 +679,25 @@ async function maliSayfasi(rest) {
       <button data-sekme="hareket" class="${sekme === 'hareket' ? 'secili' : ''}">${ikon('liste')}Hareketler</button></div>
     <div id="maliIcerik"></div>`);
   $$('[data-sekme]').forEach(b => b.onclick = () => { MALI.sekme = b.dataset.sekme; maliSayfasi([]); });
-  $('#maliExcelVer').onclick = () => maliExcel(tumIsverenler().map(isverenOzet).sort((a, b) => trSirala(a.ad, b.ad)).map(x => x.anahtar), `Mali takip ${bugun()}.xlsx`);
+  $('#maliExcelVer').onclick = () => maliExcel(tumIsverenler().map(a => isverenOzet(a)).sort((a, b) => trSirala(a.ad, b.ad)).map(x => x.anahtar), `Mali takip ${bugun()}${haric ? ' (sondajı yapılanlar)' : ''}.xlsx`);
   $('#maliDonem').onchange = e => { depoYaz('maliDonem', e.target.value); maliSayfasi([]); };
   const kutu = $('#maliIcerik');
   if (sekme === 'isveren') {
     kutu.innerHTML = `<div class="kart"><div class="kart-bas"><h2>İşverenler</h2><span class="aciklama">Programa girmemiş eski alacakları "Mevcut alacakları gir" ile ekleyin</span>
-        <div style="flex:1"></div><button class="dugme" id="devirGir">${ikon('arti')}Mevcut alacakları gir</button></div>
+        <div style="flex:1"></div>${sondajsizKutusu(haric, sondajsizToplam)}<button class="dugme" id="devirGir">${ikon('arti')}Mevcut alacakları gir</button></div>
       <div class="tablo-kap"><table class="veri mali-tablo"><thead><tr>
-        <th>İşveren</th><th class="sag">İş</th><th style="width:150px">İş başı fiyat</th><th class="sag">Toplam bedel</th><th class="sag">Alınan</th><th class="sag">Kalan</th><th></th></tr></thead>
+        <th>İşveren</th><th class="sag">İş</th><th style="width:150px">İş başı fiyat</th><th class="sag">Toplam bedel</th><th class="sag">Alınan</th><th class="sag">Kalan</th>${haric ? '<th class="sag">Sondajı yapılmayan</th>' : ''}<th></th></tr></thead>
       <tbody>${isverenler_.map(x => `<tr data-isveren="${esc(x.anahtar)}">
         <td><a href="#/mali/isveren/${encodeURIComponent(x.anahtar)}" class="ms">${esc(x.ad)}</a>${x.fiyatsiz ? `<div class="kucuk-yazi" style="color:var(--turuncu)">${x.fiyatsiz} iş fiyatsız</div>` : ''}</td>
         <td class="sag">${x.isler.length}</td>
         <td><input class="girdi fiyat-girdi" data-fiyat="${esc(x.anahtar)}" inputmode="decimal" value="${x.cari && Number(x.cari.varsayilan_ucret) ? esc(String(Number(x.cari.varsayilan_ucret))) : ''}" placeholder="₺">${(() => { const n = x.isler.filter(i => isMali(i).bedel.kaynak === 'ozel').length; return n && x.cari && Number(x.cari.varsayilan_ucret) ? `<div class="kucuk-yazi soluk">${n} iş özel fiyatta · <a href="#" data-hepsine="${esc(x.anahtar)}">hepsine uygula</a></div>` : ''; })()}</td>
-        <td class="sag">${tl(x.bedel)}${x.devir ? `<div class="kucuk-yazi soluk">${tl(x.devir)} devir dahil</div>` : ''}</td><td class="sag">${tl(x.alinan)}</td><td class="sag">${!x.bedel && !x.alinan ? '<span class="soluk">—</span>' : kalanEtiket(x.kalan)}</td>
+        <td class="sag">${tl(x.bedel)}${x.devir ? `<div class="kucuk-yazi soluk">${tl(x.devir)} devir dahil</div>` : ''}</td><td class="sag">${tl(x.alinan)}</td><td class="sag">${!x.bedel && !x.alinan ? '<span class="soluk">—</span>' : kalanEtiket(x.kalan)}${haric && x.cikan.length ? `<div class="kucuk-yazi soluk">tümü ${tl(tumKalan.get(x.anahtar))}</div>` : ''}</td>
+        ${haric ? `<td class="sag">${x.cikan.length ? `${x.cikan.length} iş<div class="kucuk-yazi soluk">${tl(x.cikanBedel)}</div>` : '<span class="soluk">—</span>'}</td>` : ''}
         <td class="sag"><button class="dugme kucuk" data-tahsil="${esc(x.anahtar)}">${ikon('arti')}Ödeme al</button></td></tr>`).join('')}</tbody>
       <tfoot><tr><td><b>Toplam</b></td><td class="sag">${isverenler_.reduce((t, x) => t + x.isler.length, 0)}</td><td></td>
         <td class="sag"><b>${tl(isverenler_.reduce((t, x) => t + x.bedel, 0))}</b></td><td class="sag"><b>${tl(isverenler_.reduce((t, x) => t + x.alinan, 0))}</b></td>
-        <td class="sag"><b>${tl(isverenler_.reduce((t, x) => t + x.kalan, 0))}</b></td><td></td></tr></tfoot></table></div></div>`;
+        <td class="sag"><b>${tl(isverenler_.reduce((t, x) => t + x.kalan, 0))}</b></td>${haric ? `<td class="sag"><b>${isverenler_.reduce((t, x) => t + x.cikan.length, 0)} iş</b><div class="kucuk-yazi soluk">${tl(isverenler_.reduce((t, x) => t + x.cikanBedel, 0))}</div></td>` : ''}<td></td></tr></tfoot></table></div></div>`;
+    sondajsizBagla(() => maliSayfasi([]), kutu);
     $$('[data-fiyat]', kutu).forEach(g => g.onchange = async () => {
       const n = tutarOku(g.value);
       if (g.value.trim() && n === null) return bildir('Geçerli bir fiyat yazın', 'hata');
@@ -744,16 +769,20 @@ async function maliSayfasi(rest) {
 }
 
 function isverenHesapSayfasi(anahtar) {
-  const x = isverenOzet(anahtar);
+  const haric = sondajsizCikar();
+  const x = isverenOzet(anahtar, haric);
+  const tum = haric ? isverenOzet(anahtar) : x;
+  const cikanIds = new Set(x.cikan.map(i => i.id));
   IT.kopyalar = [];
   const hareket = x.cari ? cariHareketleri(x.cari.id).filter(h => h.tur === 'tahsilat' && !devirMi(h)) : [];
   const devirler = x.cari ? cariHareketleri(x.cari.id).filter(devirMi) : [];
   const ozetMetin = [`${x.ad} – Hesap özeti (${bugun()})`, '',
+    ...(x.cikan.length ? [`(Sondajı henüz yapılmayan ${x.cikan.length} iş bu hesaba katılmadı)`] : []),
     `İş sayısı: ${x.isler.length}`, `Toplam iş bedeli: ${tl(x.bedel)}`, `Alınan: ${tl(x.alinan)}`, `Kalan: ${tl(Math.max(0, x.kalan))}`, '',
     ...(devirler.length ? ['Önceki alacak (devir):', ...devirler.map(h => `- ${new Date(h.tarih).toLocaleDateString('tr-TR')}: ${tl(-h.tutar)}${h.aciklama ? ' (' + h.aciklama + ')' : ''}`), ''] : []),
     'İşler:', ...x.isler.map(i => `- ${kimlik(i)}: ${tl(isMali(i).bedel.tutar)}`),
     ...(hareket.length ? ['', 'Ödemeler:', ...hareket.map(h => `- ${trTarih(h.tarih)}: ${tl(h.tutar)}${hareketDetay(h, false) ? ' (' + hareketDetay(h, false) + ')' : ''}`)] : [])].join('\n');
-  sayfaYaz(`<div class="ust"><a class="geri" href="#/mali">${ikon('geri')}</a><div><h1>${esc(x.ad)}</h1><div class="alt">${x.isler.length} iş · bedel ${tl(x.bedel)} · alınan ${tl(x.alinan)}</div></div>
+  sayfaYaz(`<div class="ust"><a class="geri" href="#/mali">${ikon('geri')}</a><div><h1>${esc(x.ad)}</h1><div class="alt">${x.isler.length} iş · bedel ${tl(x.bedel)} · alınan ${tl(x.alinan)}${x.cikan.length ? ` · <b>sondajı yapılmayan ${x.cikan.length} iş (${tl(x.cikanBedel)}) çıkarıldı</b>` : ''}</div></div>
       <div class="bosluk"></div>${kopyaDugmesi(ozetMetin, 'dugme', 'Hesap özetini kopyala')}
       <button class="dugme" id="ekstre">${ikon('indir')}Cari ekstre (PDF)</button>
       <button class="dugme" id="ekstreExcel">${ikon('indir')}Excel</button>
@@ -761,18 +790,19 @@ function isverenHesapSayfasi(anahtar) {
     <div class="ozet-kutular mali-kutular" style="grid-template-columns:repeat(3,1fr)">
       <div class="kart ozet-kutu"><div class="simge">${ikon('liste')}</div><div><div class="sayi">${tl(x.bedel)}</div><div class="baslik">Toplam iş bedeli</div></div></div>
       <div class="kart ozet-kutu"><div class="simge yesil">${ikon('para')}</div><div><div class="sayi">${tl(x.alinan)}</div><div class="baslik">Alınan</div></div></div>
-      <div class="kart ozet-kutu"><div class="simge turuncu">${ikon('lira')}</div><div><div class="sayi">${tl(Math.max(0, x.kalan))}</div><div class="baslik">${x.kalan < 0 ? tl(-x.kalan) + ' fazla ödendi' : 'Kalan alacak'}</div></div></div></div>
+      <div class="kart ozet-kutu"><div class="simge turuncu">${ikon('lira')}</div><div><div class="sayi">${tl(Math.max(0, x.kalan))}</div><div class="baslik">${x.kalan < 0 ? tl(-x.kalan) + ' fazla ödendi' : 'Kalan alacak'}${x.cikan.length ? `<div class="kucuk-yazi soluk">hepsiyle ${tl(Math.max(0, tum.kalan))}</div>` : ''}</div></div></div></div>
     <div class="is-duzen">
       <div class="kart"><div class="kart-bas"><h2>İşler</h2><span class="aciklama">Boş bırakılan fiyat iş başı fiyattan gelir</span><div style="flex:1"></div>
+        ${sondajsizKutusu(haric, x.sondajsizSay)}
         <label class="kucuk-yazi soluk" style="display:flex;gap:6px;align-items:center">İş başı <input class="girdi fiyat-girdi" id="vFiyat" inputmode="decimal" style="width:120px" value="${x.cari && Number(x.cari.varsayilan_ucret) ? Number(x.cari.varsayilan_ucret) : ''}" placeholder="₺"></label>
-        ${(() => { const n = x.isler.filter(i => isMali(i).bedel.kaynak === 'ozel').length; return n && x.cari && Number(x.cari.varsayilan_ucret) ? `<span class="kucuk-yazi soluk">${n} iş özel fiyatta · <a href="#" id="vHepsine">hepsine uygula</a></span>` : ''; })()}</div>
+        ${(() => { const n = tum.isler.filter(i => isMali(i).bedel.kaynak === 'ozel').length; return n && x.cari && Number(x.cari.varsayilan_ucret) ? `<span class="kucuk-yazi soluk">${n} iş özel fiyatta · <a href="#" id="vHepsine">hepsine uygula</a></span>` : ''; })()}</div>
         <div class="tablo-kap"><table class="veri mali-tablo"><thead><tr><th>Mal sahibi</th><th>Ada/Parsel</th><th>Durum</th><th style="width:150px">Bedel</th><th class="sag">Bu işe alınan</th><th></th></tr></thead>
-        <tbody>${x.isler.map(i => { const m = isMali(i); const d = isDurumu(i); const al = isAlinan(i.id);
-          return `<tr><td>${i.mali_kayit ? `<span class="ms">${esc(i.mal_sahibi || i.mahalle || '—')}</span>` : `<a class="ms" href="${isHash(i)}">${esc(i.mal_sahibi || i.mahalle || '—')}</a>`}${i.mahalle ? `<div class="kucuk-yazi soluk">${esc(i.mahalle)}</div>` : ''}</td><td>${esc(adaParsel(i))}</td>
-            <td>${i.mali_kayit || d.bitti ? '<span class="etiket">Bitti</span>' : `<span class="etiket ${d.asama.renk}">${esc(d.asama.ad)}</span>`}</td>
+        <tbody>${tum.isler.map(i => { const m = isMali(i); const d = isDurumu(i); const al = isAlinan(i.id); const cik = cikanIds.has(i.id);
+          return `<tr class="${cik ? 'hesap-disi' : ''}"><td>${i.mali_kayit ? `<span class="ms">${esc(i.mal_sahibi || i.mahalle || '—')}</span>` : `<a class="ms" href="${isHash(i)}">${esc(i.mal_sahibi || i.mahalle || '—')}</a>`}${i.mahalle ? `<div class="kucuk-yazi soluk">${esc(i.mahalle)}</div>` : ''}</td><td>${esc(adaParsel(i))}</td>
+            <td>${i.mali_kayit || d.bitti ? '<span class="etiket">Bitti</span>' : `<span class="etiket ${d.asama.renk}">${esc(d.asama.ad)}</span>`}${cik ? '<div class="kucuk-yazi soluk">sondaj yapılmadı · hesaba katılmadı</div>' : ''}</td>
             <td><input class="girdi fiyat-girdi ${m.bedel.kaynak === 'ozel' ? 'ozel' : ''}" data-isucret="${esc(i.id)}" inputmode="decimal"
               value="${m.bedel.kaynak === 'ozel' ? Number(m.bedel.tutar) : ''}" placeholder="${m.bedel.kaynak === 'varsayilan' ? tl(m.bedel.tutar) : 'fiyat yok'}">
-              ${m.bedel.kaynak === 'varsayilan' && x.isler.some(j => isMali(j).bedel.kaynak === 'ozel') ? '<div class="kucuk-yazi" style="color:var(--turuncu)">iş başı fiyattan</div>' : ''}</td>
+              ${m.bedel.kaynak === 'varsayilan' && tum.isler.some(j => isMali(j).bedel.kaynak === 'ozel') ? '<div class="kucuk-yazi" style="color:var(--turuncu)">iş başı fiyattan</div>' : ''}</td>
             <td class="sag">${al ? (m.bedel.tutar && al >= m.bedel.tutar - 0.004 ? `<span class="etiket yesil">${tl(al)} · ödendi</span>` : tl(al)) : '<span class="soluk">—</span>'}</td>
             <td class="sag" style="white-space:nowrap"><button class="dugme kucuk hayalet" data-isode="${esc(i.id)}" title="Yalnızca bu işin ödemesini al">${ikon('arti')}Ödeme</button>
               ${i.mali_kayit ? `<button class="dugme kucuk hayalet tehlike" data-maliissil="${esc(i.id)}" title="Bu kaydı sil">${ikon('sil')}</button>` : ''}</td></tr>`; }).join('')}</tbody></table></div>
@@ -786,11 +816,11 @@ function isverenHesapSayfasi(anahtar) {
         ${hareket.length ? `<ul class="liste mali-liste">${hareket.slice().reverse().map(h => `<li><div class="ad"><div><b>${tl(h.tutar)}</b></div>
           <div class="kucuk-yazi">${esc(trTarih(h.tarih))}${hareketDetay(h) ? ' · ' + hareketDetay(h) : ''}</div></div>
           <button class="dugme kucuk hayalet tehlike" data-hsil="${esc(h.id)}">${ikon('sil')}</button></li>`).join('')}</ul>` : '<div class="kart-ic soluk kucuk-yazi">Henüz ödeme alınmadı.</div>'}</div></div></div>`);
-  kopyaBagla(); dekontBagla();
-  $('#tahsil').onclick = async () => { const c = await isverenCariAl(anahtar); if (await hareketPenceresi({ cari: c, tur: 'tahsilat', isler: x.isler })) isverenHesapSayfasi(anahtar); };
-  $$('[data-isode]').forEach(b => b.onclick = async () => { const c = await isverenCariAl(anahtar); if (await hareketPenceresi({ cari: c, tur: 'tahsilat', isler: x.isler, isId: b.dataset.isode })) isverenHesapSayfasi(anahtar); });
+  kopyaBagla(); dekontBagla(); sondajsizBagla(() => isverenHesapSayfasi(anahtar));
+  $('#tahsil').onclick = async () => { const c = await isverenCariAl(anahtar); if (await hareketPenceresi({ cari: c, tur: 'tahsilat', isler: tum.isler })) isverenHesapSayfasi(anahtar); };
+  $$('[data-isode]').forEach(b => b.onclick = async () => { const c = await isverenCariAl(anahtar); if (await hareketPenceresi({ cari: c, tur: 'tahsilat', isler: tum.isler, isId: b.dataset.isode })) isverenHesapSayfasi(anahtar); });
   $('#ekstre').onclick = () => cariEkstre(anahtar);
-  $('#ekstreExcel').onclick = () => maliExcel([anahtar], `${x.ad} hesap ${bugun()}.xlsx`);
+  $('#ekstreExcel').onclick = () => maliExcel([anahtar], `${x.ad} hesap ${bugun()}${haric ? ' (sondajı yapılanlar)' : ''}.xlsx`);
   $('#gecmisEkle').onclick = async () => { if (await gecmisIsPenceresi(anahtar)) isverenHesapSayfasi(anahtar); };
   $$('[data-maliissil]').forEach(b => b.onclick = async () => {
     const i = BULUT.isler.get(b.dataset.maliissil); if (!i) return;

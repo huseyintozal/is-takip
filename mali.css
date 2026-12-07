@@ -36,3 +36,8 @@ table.mali-tablo tr.soluk td { color: var(--soluk); }
 .is-dagit-satir .girdi { padding: 6px 8px; text-align: right; }
 .is-dagit-satir .girdi:disabled { opacity: .4; }
 @media (max-width: 560px) { .is-dagit-satir { grid-template-columns: auto 1fr 100px; } }
+/* sondajı yapılmayan işler hesaptan çıkarıldığında */
+.sondajsiz-sec { margin-right: 10px; padding: 5px 10px; border: 1px solid var(--cizgi, #e5e7eb); border-radius: 8px; white-space: nowrap; }
+.sondajsiz-sec:has(input:checked) { border-color: var(--turuncu, #c2410c); color: var(--turuncu, #c2410c); font-weight: 600; }
+tr.hesap-disi td { opacity: .55; }
+tr.hesap-disi td .fiyat-girdi { text-decoration: line-through; }
