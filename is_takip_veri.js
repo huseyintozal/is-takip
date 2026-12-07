@@ -32,6 +32,7 @@ function bosIsKaydi() {
   VERI_METIN.forEach(a => { i[a] = ''; });
   VERI_DURUM.forEach(a => { i[a] = false; });
   i.bina_yikildi = ''; i.alan_notlari = {}; i.bos_alanlar = [];
+  i.riskli_kontrol = true;                 // yeni iş: riskli rapor "kontrol edilecek" gelir
   i.olusturma = i.guncelleme = simdiIso(); i.gecmis = [];
   return i;
 }
@@ -41,6 +42,9 @@ function isGoc(i) {
   // eski kayıt (B1.13 öncesi): "tarandı" olanlar artık "tarama geldi"; "tarama yapıldı"ya ayrıca bakılacak.
   // Geçmiş (yalnızca mali) kayıtlar bitmiş işlerdir, ikisi de tamam kalır.
   if (i.tarama_geldi === undefined) { i.tarama_geldi = !!i.lab_taramasi; if (!i.mali_kayit) i.lab_taramasi = false; }
+  // B1.18: riskli rapor üç seçenekli (var / yok / kontrol edilecek); "yok" olan eski işler kontrol edilecek olur
+  if (i.riskli_kontrol === undefined) i.riskli_kontrol = !i.riskli_rapor && !i.mali_kayit;
+  else i.riskli_kontrol = !!i.riskli_kontrol;
   VERI_DURUM.forEach(a => { if (i[a] === undefined) i[a] = false; });
   if (!('sondaja_atildi' in i) || i.sondaja_atildi === undefined)
     i.sondaja_atildi = !!(!i.sondaj && (i.alan_notlari || {}).sondaj);
@@ -66,6 +70,12 @@ function isTemizle(gelen, eski, kim = '') {
     i[a] = v;
   });
   i.bos_alanlar = VERI_DURUM.filter(a => bos.has(a));
+  if ('riskli_kontrol' in gelen) {
+    const v = !!gelen.riskli_kontrol;
+    if (eski && !!eski.riskli_kontrol !== v) ekle({ zaman, alan: 'riskli_kontrol', deger: v });
+    i.riskli_kontrol = v;
+  }
+  if (i.riskli_rapor) i.riskli_kontrol = false;
   if ('bina_yikildi' in gelen) {
     const v = ['', 'evet', 'hayir'].includes(gelen.bina_yikildi) ? gelen.bina_yikildi : '';
     if (eski && (eski.bina_yikildi || '') !== v) ekle({ zaman, alan: 'bina_yikildi', deger: v });
@@ -123,6 +133,7 @@ function excelSatirlari(satirlar, sayfa = 'TAKİP') {
     k.alan_notlari = {};
     k.bos_alanlar = VERI_DURUM.filter(a => basliklar.includes(a) && !metinAl(ham[a]));
     VERI_DURUM.forEach(a => { const [v, n] = hucreCoz(ham[a], a); k[a] = v; if (n) k.alan_notlari[a] = n; });
+    if (/^KONTROL/.test(k.alan_notlari.riskli_rapor ? trBuyuk(k.alan_notlari.riskli_rapor) : '')) { k.riskli_kontrol = true; delete k.alan_notlari.riskli_rapor; }
     k.sondaja_atildi = !!(!k.sondaj && k.alan_notlari.sondaj);
     const [by, bn] = hucreCoz(ham.bina_yikildi, 'bina_yikildi');
     k.bina_yikildi = by ? 'evet' : (['HAYIR', 'YIKILMADI'].includes(trBuyuk(ham.bina_yikildi)) ? 'hayir' : '');
@@ -175,7 +186,7 @@ function csvUret(isler) {
     const n = i.alan_notlari || {}, bos = i.bos_alanlar || [];
     const ev = (a, e = '+', hh = 'YOK') => n[a] || (bos.includes(a) ? '' : (i[a] ? e : hh));
     satirlar.push([i.isveren, i.mahalle, i.mal_sahibi, i.ada, i.parsel, ev('mimari'), ev('evrak'), ev('geo'), ev('lab'),
-      ev('zemin_degeri', '+', 'VERİLMEDİ'), ev('laba_atildi', '+', 'ATILMADI'), ev('riskli_rapor'),
+      ev('zemin_degeri', '+', 'VERİLMEDİ'), ev('laba_atildi', '+', 'ATILMADI'), n.riskli_rapor || (i.riskli_rapor ? '+' : i.riskli_kontrol ? 'KONTROL EDİLECEK' : bos.includes('riskli_rapor') ? '' : 'YOK'),
       n.sondaj || (bos.includes('sondaj') ? '' : i.sondaj ? 'YAPILDI' : i.sondaja_atildi ? 'SONDAJA ATILDI' : 'YAPILMADI'),
       n.bina_yikildi || ({ evet: 'EVET', hayir: 'HAYIR' }[i.bina_yikildi] || ''), i.notlar || '',
       ev('rapor_yazildi'), ev('imza_cd'), ev('tarama_geldi'), ev('lab_taramasi')]);

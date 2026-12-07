@@ -110,6 +110,7 @@ const SUZGECLER = {
   me:      { ad: 'Mimari bekleyenler',        f: (i, d) => d.zdIcin },
   zd:      { ad: 'Zemin değeri verilecekler', f: (i, d) => d.biz.includes('zd') },
   labat:   { ad: 'Laba atılacaklar',          f: (i, d) => d.biz.includes('lab_at') },
+  riskli:  { ad: 'Riskli raporu kontrol edilecekler', f: i => !i.riskli_rapor && !!i.riskli_kontrol },
   // Tamamlananlar (lab sonucu gelmiş işler) içinde kapanış adımları
   rapor:   { grup: 'tamam', ad: 'Rapor yazılacaklar',       f: (i, d) => d.kimde[0] === 'tamam' && !i.rapor_yazildi },
   imza:    { grup: 'tamam', ad: 'İmza-CD bekleyenler',      f: (i, d) => d.kimde[0] === 'tamam' && !i.imza_cd },
@@ -373,6 +374,8 @@ function hucre(i, alan, d) {
     const [sinif, ic] = v === 'evet' ? ['var', ikon('tamam')] : v === 'hayir' ? ['yok', ikon('carpi')] : [ilgili ? 'soru' : 'bos', ilgili ? '?' : '·'];
     return `<button class="dd ${sinif}${ek}" data-dd="bina_yikildi" title="Bina yıkıldı: ${v || 'bilinmiyor'}${notBaslik} (tıklayın)">${ic}</button>`;
   }
+  if (alan === 'riskli_rapor' && !i.riskli_rapor && i.riskli_kontrol)
+    return `<button class="dd soru${ek}" data-dd="riskli_rapor" title="Riskli rapor: kontrol edilecek${notBaslik} (tıklayın)">?</button>`;
   if (alan === 'sondaj' && !i.sondaj && i.sondaja_atildi)
     return `<button class="dd atildi${ek}" data-dd="sondaj" title="Sondaja atıldı, sonucu bekleniyor${notBaslik} (tıklayın)">${ikon('saat')}</button>`;
   const beklenen = {          // eksikse kırmızı görünsün mü? (henüz sırası gelmeyen adım gri kalır)
@@ -470,6 +473,8 @@ function hucreMenusuDis(e) { if (!e.target.closest('#hucreMenu')) hucreMenusuKap
 function hucreSecenekleri(i, alan) {
   if (alan === 'bina_yikildi') return { simdi: i.bina_yikildi || '', liste: [['evet', 'Yıkıldı', 'var', 'tamam'], ['hayir', 'Yıkılmadı', 'yok'], ['', 'Bilinmiyor', 'soru']],
     govde: v => ({ bina_yikildi: v }) };
+  if (alan === 'riskli_rapor') return { simdi: i.riskli_rapor ? 'e' : i.riskli_kontrol ? 'k' : 'h',
+    liste: [['e', 'Var', 'var', 'tamam'], ['k', 'Kontrol edilecek', 'soru'], ['h', 'Yok', 'yok']], govde: v => ({ riskli_rapor: v === 'e', riskli_kontrol: v === 'k' }) };
   if (alan === 'sondaj') return { simdi: i.sondaj ? 'yapildi' : i.sondaja_atildi ? 'atildi' : 'yok',
     liste: [['yapildi', 'Yapıldı', 'var', 'tamam'], ['atildi', 'Sondaja atıldı', 'soru', 'saat'], ['yok', 'Yapılmadı', 'yok']], govde: v => SONDAJ_DEGER[v] };
   return { simdi: i[alan] ? 'e' : 'h', liste: [['e', ALAN[alan].e, 'var', 'tamam'], ['h', ALAN[alan].h, 'yok']], govde: v => ({ [alan]: v === 'e' }) };
@@ -520,7 +525,7 @@ function hucreMenusu(btn, is_, alan, isveren) {
       Object.assign(is_, yanit);
       tabloCiz(isveren);
       const secYazi = secili !== null ? (sc.liste.find(x => x[0] === secili) || [])[1] : '';
-      bildir(`${is_.mal_sahibi || adaParsel(is_)}: ${t.ad}${govde.bos_alanlar || govde.bina_yikildi !== undefined || govde.sondaj !== undefined ? ' → ' + secYazi : ''}${govde.alan_notlari ? (yeniNot ? ' · not kaydedildi' : ' · not silindi') : ''}`);
+      bildir(`${is_.mal_sahibi || adaParsel(is_)}: ${t.ad}${govde.bos_alanlar || govde.bina_yikildi !== undefined || govde.sondaj !== undefined || govde.riskli_kontrol !== undefined ? ' → ' + secYazi : ''}${govde.alan_notlari ? (yeniNot ? ' · not kaydedildi' : ' · not silindi') : ''}`);
     } catch (err) { hataGoster(err); }
   };
   $('#hmKaydet', m).onclick = kaydet;
@@ -618,6 +623,7 @@ async function isSayfasi(iid, onIsveren) {
     kayit = { id: '', isveren: onIsveren ? isverenAdi(onIsveren) : '', alan_notlari: {}, mahalle: '', mal_sahibi: '', ada: '', parsel: '', notlar: '', proje_id: '', firma_id: '', bina_yikildi: '', gecmis: [] };
     if (IT.firmalar.length === 1) kayit.firma_id = IT.firmalar[0].id;
     DURUM_ALANLARI.forEach(a => { kayit[a] = false; });
+    kayit.riskli_kontrol = true;
   } else {
     kayit = await api('GET', `is_takip/isler/${encodeURIComponent(iid)}`);
   }
@@ -711,6 +717,8 @@ function durumlariCiz() {
       ? `<button class="var secili" disabled title="${f.sondaj ? 'Sondaj yapıldı' : 'Sondaja atıldı'}, bina yıkılmış">${ikon('tamam')}Yıkıldı (${f.sondaj ? 'sondaj yapıldı' : 'sondaja atıldı'})</button>`
       : a === 'bina_yikildi'
       ? sec(a, 'evet', 'Yıkıldı', 'var', 'tamam') + sec(a, 'hayir', 'Yıkılmadı', 'yok') + sec(a, '', 'Bilinmiyor', 'soru')
+      : a === 'riskli_rapor'
+      ? [['e', 'Var', 'var', 'tamam'], ['k', 'Kontrol edilecek', 'soru'], ['h', 'Yok', 'yok']].map(([v, yazi, sinif, ik]) => `<button data-riskli="${v}" class="${sinif} ${(f.riskli_rapor ? 'e' : f.riskli_kontrol ? 'k' : 'h') === v ? 'secili' : ''}">${ik ? ikon(ik) : ''}${yazi}</button>`).join('')
       : a === 'sondaj'
       ? sSec('yapildi', 'Yapıldı', 'var', 'tamam') + sSec('atildi', 'Sondaja atıldı', 'soru', 'saat') + sSec('yok', 'Yapılmadı', 'yok')
       : sec(a, 'true', t.e, 'var', 'tamam') + sec(a, 'false', t.h, 'yok');
@@ -732,6 +740,11 @@ function durumlariCiz() {
     if (IT.form !== f) return;
     f.alan_notlari = Object.assign({}, f.alan_notlari, { [g.dataset.not]: g.value });
     IT.degisti = true;
+  });
+  $$('#durumlar [data-riskli]').forEach(b => b.onclick = () => {
+    f.riskli_rapor = b.dataset.riskli === 'e'; f.riskli_kontrol = b.dataset.riskli === 'k';
+    f.bos_alanlar = (f.bos_alanlar || []).filter(x => x !== 'riskli_rapor');
+    IT.degisti = true; durumlariCiz(); ozetCiz();
   });
   $$('#durumlar [data-sondaj]').forEach(b => b.onclick = () => {
     Object.assign(f, SONDAJ_DEGER[b.dataset.sondaj]);
@@ -795,6 +808,7 @@ function gecmisHtml(i) {
   const satir = x => {
     const t = ALAN[x.alan] || { ad: x.alan, e: 'evet', h: 'hayır' };
     if ('not' in x) return `<li><span><b style="font-weight:580;color:var(--metin)">${esc(t.ad)} notu</b> → ${x.not ? esc(x.not) : '<i>silindi</i>'}</span><span class="z">${zamanKim(x)}</span></li>`;
+    if (x.alan === 'riskli_kontrol') return `<li><span><b style="font-weight:580;color:var(--metin)">Riskli rapor</b> → ${x.deger ? 'kontrol edilecek' : 'kontrol edildi'}</span><span class="z">${zamanKim(x)}</span></li>`;
     const deger = x.alan === 'bina_yikildi' ? ({ evet: 'yıkıldı', hayir: 'yıkılmadı' }[x.deger] || 'bilinmiyor') : (x.deger ? t.e : t.h).toLocaleLowerCase('tr');
     return `<li><span><b style="font-weight:580;color:var(--metin)">${esc(t.ad)}</b> → ${esc(deger)}</span><span class="z">${zamanKim(x)}</span></li>`;
   };
@@ -808,7 +822,7 @@ async function isKaydet(sessiz = false, yeniyeGec = false) {
   if (!String(f.isveren || '').trim()) { bildir('İşveren adını yazın', 'hata'); $('[data-a="isveren"]').focus(); return; }
   if (!f.mal_sahibi && !f.parsel) { bildir('Mal sahibi ya da parsel girin', 'hata'); return; }
   const govde = {};
-  ['proje_id', 'firma_id', 'isveren', 'mahalle', 'mal_sahibi', 'ada', 'parsel', 'notlar', 'sondajci', 'bina_yikildi', 'alan_notlari', 'bos_alanlar', ...DURUM_ALANLARI].forEach(a => { govde[a] = f[a]; });
+  ['proje_id', 'firma_id', 'isveren', 'mahalle', 'mal_sahibi', 'ada', 'parsel', 'notlar', 'sondajci', 'bina_yikildi', 'riskli_kontrol', 'alan_notlari', 'bos_alanlar', ...DURUM_ALANLARI].forEach(a => { govde[a] = f[a]; });
   try {
     const g = f.id ? await api('PUT', `is_takip/isler/${encodeURIComponent(f.id)}`, govde) : await api('POST', 'is_takip/isler', govde);
     IT.degisti = false; IT.isler = null;

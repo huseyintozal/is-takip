@@ -5,7 +5,7 @@
  *  - is_takip.js'in çağırdığı api('GET', 'is_takip/isler') gibi istekler burada Supabase'e çevrilir,
  *    böylece arayüz kodu masaüstü sürümüyle aynı kalır. */
 
-const WEB_SURUM = 'B1.17.1';
+const WEB_SURUM = 'B1.18.0';
 const D = { durum: null, firmalar: null };
 const BULUT = { sb: null, eposta: '', rol: '', isler: new Map(), canli: 'bekliyor', tazeleZaman: null, bekleyenTazele: false };
 
@@ -57,6 +57,19 @@ async function isleriIndir() {
       BULUT.taramaGocu = false;
     })();
   }
+  // B1.18: riskli rapor "kontrol edilecek" seçeneği; "yok" olan işler bir kez "kontrol edilecek" olarak yazılır
+  const riskliGocu = liste.filter(r => r.veri && r.veri.riskli_kontrol === undefined).map(r => r.id);
+  if (riskliGocu.length && ['yonetici', 'duzenle'].includes(BULUT.rol) && !BULUT.riskliGocu) {
+    BULUT.riskliGocu = true;
+    (async () => {
+      for (const id of riskliGocu) {
+        const i = BULUT.isler.get(id); if (!i) continue;
+        const { error } = await BULUT.sb.rpc('is_guncelle', { p_id: id, p_alanlar: { riskli_kontrol: i.riskli_kontrol }, p_gecmis: [] });
+        if (error) { console.error('riskli göçü', id, error); break; }
+      }
+      BULUT.riskliGocu = false;
+    })();
+  }
 }
 async function isGuncelleBulut(id, govde) {
   const eski = BULUT.isler.get(id);
@@ -66,6 +79,7 @@ async function isGuncelleBulut(id, govde) {
   Object.keys(govde).forEach(a => { if (a in yeni && a !== 'gecmis' && a !== 'id') alanlar[a] = yeni[a]; });
   alanlar.bos_alanlar = yeni.bos_alanlar;
   alanlar.tarama_geldi = yeni.tarama_geldi; alanlar.lab_taramasi = yeni.lab_taramasi;    // göçü yapılmamış kayıtta ikisi de yazılsın
+  alanlar.riskli_rapor = yeni.riskli_rapor; alanlar.riskli_kontrol = yeni.riskli_kontrol;
   if ('alan_notlari' in govde) alanlar.alan_notlari = yeni.alan_notlari;
   const { data, error } = await BULUT.sb.rpc('is_guncelle', { p_id: id, p_alanlar: alanlar, p_gecmis: gecmisEk });
   if (error) throw sbHata(error);
