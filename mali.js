@@ -323,6 +323,41 @@ function hareketPenceresi({ cari, tur, isler = [], isId = '' }) {
   });
 }
 /* Programdan önceki alacakları firma firma tek seferde girer */
+/* Tek firmaya devir (önceki alacak) ekler ya da girilmiş deviri düzeltir */
+function devirTekPenceresi(anahtar, h = null) {
+  return new Promise(coz => {
+    const p = $('#perde');
+    p.innerHTML = `<div class="pencere"><h3>${h ? 'Devreden bakiyeyi düzelt' : 'Devreden bakiye ekle'}</h3>
+      <p class="kucuk-yazi soluk">${esc(isverenAdi(anahtar))} · programdan önceki alacak. Kalan alacağa eklenir.</p>
+      <form id="dtForm" class="yigin">
+        <div class="form-izgara">
+          <div class="alan"><label>Tarih</label><input class="girdi" id="dtTarih" type="date" value="${esc(h ? String(h.tarih).slice(0, 10) : bugunIso())}" required></div>
+          <div class="alan"><label>Tutar (₺)</label><input class="girdi" id="dtTutar" inputmode="decimal" value="${h ? -Number(h.tutar) : ''}" placeholder="₺" required></div></div>
+        <div class="alan"><label>Açıklama</label><input class="girdi" id="dtAciklama" value="${esc(h ? h.aciklama || '' : 'Önceki alacak (devir)')}"></div>
+        <div class="dugmeler"><button type="button" class="dugme hayalet" data-c="0">Vazgeç</button><button class="dugme ana" type="submit">${ikon('kaydet')}Kaydet</button></div></form></div>`;
+    p.classList.remove('gizli'); ikonlariDoldur(p);
+    const kapat = v => { p.classList.add('gizli'); p.innerHTML = ''; coz(v); };
+    $('[data-c="0"]', p).onclick = () => kapat(false);
+    p.onclick = e => { if (e.target === p) kapat(false); };
+    setTimeout(() => { const g = $('#dtTutar'); if (g) g.focus(); }, 50);
+    $('#dtForm').onsubmit = async e => {
+      e.preventDefault();
+      const n = tutarOku($('#dtTutar').value);
+      if (!n || n <= 0) return bildir('Geçerli bir tutar yazın', 'hata');
+      const dugme = $('#dtForm button[type=submit]'); dugme.disabled = true;
+      try {
+        const alanlar = { tutar: -n, tarih: $('#dtTarih').value, aciklama: $('#dtAciklama').value.trim() };
+        let r;
+        if (h) r = await BULUT.sb.from('hareketler').update(alanlar).eq('id', h.id).select().single();
+        else { const c = await isverenCariAl(anahtar); r = await BULUT.sb.from('hareketler').insert(Object.assign({ cari_id: c.id, tur: 'tahsilat', is_id: null, ekleyen: BULUT.eposta }, alanlar)).select().single(); }
+        if (r.error) throw sbHata(r.error);
+        MALI.hareketler.set(r.data.id, r.data);
+        bildir(h ? 'Devreden bakiye düzeltildi' : `${tl(n)} devreden bakiye eklendi`);
+        kapat(true);
+      } catch (x2) { dugme.disabled = false; hataGoster(x2); }
+    };
+  });
+}
 function devirPenceresi(liste) {
   return new Promise(coz => {
     const p = $('#perde');
@@ -810,10 +845,13 @@ function isverenHesapSayfasi(anahtar) {
               ${i.mali_kayit ? `<button class="dugme kucuk hayalet tehlike" data-maliissil="${esc(i.id)}" title="Bu kaydı sil">${ikon('sil')}</button>` : ''}</td></tr>`; }).join('')}</tbody></table></div>
         <div class="kart-ic"><button class="dugme" id="gecmisEkle">${ikon('arti')}Geçmiş / programda olmayan iş ekle</button>
           <span class="kucuk-yazi soluk"> Yalnızca burada görünür, iş takibinde çıkmaz; durumu "Bitti" olur.</span></div></div>
-      <div class="yan yigin">${devirler.length ? `<div class="kart"><div class="kart-bas"><h2>Önceki alacak (devir)</h2></div>
-        <ul class="liste mali-liste">${devirler.map(h => `<li><div class="ad"><div><b>${tl(-h.tutar)}</b></div>
+      <div class="yan yigin"><div class="kart"><div class="kart-bas"><h2>Devreden bakiye</h2><div style="flex:1"></div>
+          <button class="dugme kucuk" id="devirEkle">${ikon('arti')}Ekle</button></div>
+        ${devirler.length ? `<ul class="liste mali-liste">${devirler.map(h => `<li><div class="ad"><div><b>${tl(-h.tutar)}</b></div>
           <div class="kucuk-yazi">${esc(new Date(h.tarih).toLocaleDateString('tr-TR'))}${h.aciklama ? ' · ' + esc(h.aciklama) : ''}</div></div>
-          <button class="dugme kucuk hayalet tehlike" data-hsil="${esc(h.id)}">${ikon('sil')}</button></li>`).join('')}</ul></div>` : ''}
+          <button class="dugme kucuk hayalet" data-devirduz="${esc(h.id)}">Düzelt</button>
+          <button class="dugme kucuk hayalet tehlike" data-hsil="${esc(h.id)}">${ikon('sil')}</button></li>`).join('')}</ul>`
+          : '<div class="kart-ic soluk kucuk-yazi">Programdan önceki alacak yok.</div>'}</div>
         <div class="kart"><div class="kart-bas"><h2>Alınan ödemeler</h2></div>
         ${hareket.length ? `<ul class="liste mali-liste">${hareket.slice().reverse().map(h => `<li><div class="ad"><div><b>${tl(h.tutar)}</b></div>
           <div class="kucuk-yazi">${esc(trTarih(h.tarih))}${hareketDetay(h) ? ' · ' + hareketDetay(h) : ''}</div></div>
@@ -823,6 +861,8 @@ function isverenHesapSayfasi(anahtar) {
   $$('[data-isode]').forEach(b => b.onclick = async () => { const c = await isverenCariAl(anahtar); if (await hareketPenceresi({ cari: c, tur: 'tahsilat', isler: tum.isler, isId: b.dataset.isode })) isverenHesapSayfasi(anahtar); });
   $('#ekstre').onclick = () => cariEkstre(anahtar);
   $('#ekstreExcel').onclick = () => maliExcel([anahtar], `${x.ad} hesap ${bugun()}${haric ? ' (sondajı yapılanlar)' : ''}.xlsx`);
+  $('#devirEkle').onclick = async () => { if (await devirTekPenceresi(anahtar)) isverenHesapSayfasi(anahtar); };
+  $$('[data-devirduz]').forEach(b => b.onclick = async () => { if (await devirTekPenceresi(anahtar, MALI.hareketler.get(b.dataset.devirduz))) isverenHesapSayfasi(anahtar); });
   $('#gecmisEkle').onclick = async () => { if (await gecmisIsPenceresi(anahtar)) isverenHesapSayfasi(anahtar); };
   $$('[data-maliissil]').forEach(b => b.onclick = async () => {
     const i = BULUT.isler.get(b.dataset.maliissil); if (!i) return;
