@@ -673,6 +673,58 @@ function sondajsizKutusu(haric, say) {
 function sondajsizBagla(yenile, kok = document) {
   $$('.sondajsizSec', kok).forEach(k => k.onchange = () => { depoYaz('maliSondajsiz', k.checked); yenile(); });
 }
+/* İki kez yazılmış olabilecek işler: aynı işveren + aynı ada/parsel (parsel yoksa aynı mal sahibi) */
+const ciftNorm = v => katla(String(v ?? '')).replace(/\s+/g, '').replace(/^(-|—|0)$/, '');
+function ciftIsGruplari() {
+  const degil = new Set(depoOku('ciftDegil', []));
+  const gruplar = new Map();
+  for (const i of maliIsler()) {
+    const isv = ik(i.isveren), parsel = ciftNorm(i.parsel);
+    const ms = katla(i.mal_sahibi || '').replace(/[^A-Z0-9]/g, '');
+    const anahtar = parsel ? `${isv}|${ciftNorm(i.ada)}|${parsel}` : ms.length >= 4 ? `${isv}|ms|${ms}` : '';
+    if (!anahtar) continue;
+    if (!gruplar.has(anahtar)) gruplar.set(anahtar, []);
+    gruplar.get(anahtar).push(i);
+  }
+  return [...gruplar.entries()].filter(([a, l]) => l.length > 1 && !degil.has(a + '#' + l.map(i => i.id).sort().join(',')))
+    .map(([anahtar, isler]) => ({ anahtar, imza: anahtar + '#' + isler.map(i => i.id).sort().join(','), isler: isler.sort((a, b) => (!!a.mali_kayit - !!b.mali_kayit) || String(a.olusturma || '').localeCompare(String(b.olusturma || ''))) }))
+    .sort((a, b) => trSirala(isverenAdi(ik(a.isler[0].isveren)), isverenAdi(ik(b.isler[0].isveren))));
+}
+function ciftIslerSayfasi() {
+  const gruplar = ciftIsGruplari();
+  sayfaYaz(`<div class="ust"><a class="geri" href="#/mali">${ikon('geri')}</a><div><h1>İki kez yazılmış işler</h1>
+      <div class="alt">${gruplar.length ? `${gruplar.length} grup · aynı işveren ve aynı ada/parsel (parsel yoksa aynı mal sahibi)` : 'Çift kayıt bulunmadı'}</div></div></div>
+    <div class="ipucu" style="margin-bottom:12px">Fazla olanı <b>Sil</b> ile silin: o kayda bağlı ödemeler gruptaki diğer kayda aktarılır. Gerçekten ayrı iş ise <b>Ayrı işler</b> deyin, bir daha sorulmaz.</div>
+    <div class="yigin">${gruplar.map((g, n) => `<div class="kart"><div class="kart-bas"><h2>${esc(isverenAdi(ik(g.isler[0].isveren)))}</h2>
+        <span class="aciklama">${esc(adaParsel(g.isler[0]))}</span><div style="flex:1"></div>
+        <button class="dugme kucuk hayalet" data-ayri="${n}">Ayrı işler</button></div>
+      <div class="tablo-kap"><table class="veri mali-tablo"><thead><tr><th>Mal sahibi</th><th>Mahalle</th><th>Ada/Parsel</th><th>Kayıt</th><th class="sag">Bedel</th><th class="sag">Alınan</th><th></th></tr></thead>
+      <tbody>${g.isler.map(i => { const al = isAlinan(i.id); return `<tr><td>${i.mali_kayit ? esc(i.mal_sahibi || '—') : `<a class="ms" href="${isHash(i)}">${esc(i.mal_sahibi || '—')}</a>`}</td>
+        <td>${esc(i.mahalle || '')}</td><td>${esc(adaParsel(i))}</td>
+        <td>${i.mali_kayit ? '<span class="etiket">Geçmiş kayıt (yalnız mali)</span>' : '<span class="etiket yesil">İş takibinde</span>'}<div class="kucuk-yazi soluk">${esc(i.olusturma ? new Date(i.olusturma).toLocaleDateString('tr-TR') : '')}</div></td>
+        <td class="sag">${tl(isMali(i).bedel.tutar)}</td><td class="sag">${al ? tl(al) : '<span class="soluk">—</span>'}</td>
+        <td class="sag"><button class="dugme kucuk hayalet tehlike" data-ciftsil="${n}|${esc(i.id)}">${ikon('sil')}Sil</button></td></tr>`; }).join('')}</tbody></table></div></div>`).join('')
+      || '<div class="kart"><div class="kart-ic soluk">İki kez yazılmış iş görünmüyor.</div></div>'}</div>`);
+  $$('[data-ayri]').forEach(b => b.onclick = () => {
+    depoYaz('ciftDegil', [...depoOku('ciftDegil', []), gruplar[+b.dataset.ayri].imza]); ciftIslerSayfasi();
+  });
+  $$('[data-ciftsil]').forEach(b => b.onclick = async () => {
+    const [n, id] = b.dataset.ciftsil.split('|');
+    const g = gruplar[+n], i = BULUT.isler.get(id), kalan = g.isler.find(x => x.id !== id);
+    if (!i || !kalan) return;
+    const odemeler = [...MALI.hareketler.values()].filter(h => h.is_id === id);
+    if (!await onayla('Kayıt silinsin mi?', `<b>${esc(kimlik(i))}</b> ${i.mali_kayit ? 'mali kaydı' : '<b>işi (iş takibinden de)</b>'} silinecek.${odemeler.length ? ` Bağlı ${odemeler.length} ödeme <b>${esc(kimlik(kalan))}</b> kaydına aktarılacak.` : ''}`, 'Sil', true)) return;
+    try {
+      if (odemeler.length) {
+        const { data, error } = await BULUT.sb.from('hareketler').update({ is_id: kalan.id }).eq('is_id', id).select();
+        if (error) throw sbHata(error);
+        (data || []).forEach(h => MALI.hareketler.set(h.id, h));
+      }
+      await api('DELETE', `is_takip/isler/${encodeURIComponent(id)}`); MALI.ucretler.delete(id);
+      bildir('Silindi'); ciftIslerSayfasi();
+    } catch (e) { hataGoster(e); }
+  });
+}
 function maliKurulumKutusu() {
   return `<div class="kutu uyari">${ikon('uyari')}<div><b>Mali takip henüz kurulmamış.</b> Supabase'de SQL Editor'de <b>kurulum_mali.sql</b>'i çalıştırıp sayfayı yenileyin.</div></div>`;
 }
@@ -684,6 +736,7 @@ async function maliSayfasi(rest) {
   if (rest[0] === 'aktar') return maliAktarSayfasi();
   if (rest[0] === 'isveren' && rest[1]) return isverenHesapSayfasi(ik(rest[1]));
   if (rest[0] === 'cari' && rest[1]) return tedarikciSayfasi(rest[1]);
+  if (rest[0] === 'cift') return ciftIslerSayfasi();
   const haric = sondajsizCikar();
   const isverenler_ = tumIsverenler().map(a => isverenOzet(a, haric)).sort((a, b) => b.kalan - a.kalan || trSirala(a.ad, b.ad));
   const tumKalan = haric ? new Map(tumIsverenler().map(a => [a, isverenOzet(a).kalan])) : null;
@@ -709,6 +762,7 @@ async function maliSayfasi(rest) {
       <div class="kart ozet-kutu"><div class="simge">${ikon('saat')}</div><div><div class="sayi">${tl(borc('sondaj'))}</div><div class="baslik">Sondajcıya borç</div></div></div>
       ${tedarik.some(x => !isliTedarik(x.cari.tur)) ? `<div class="kart ozet-kutu"><div class="simge">${ikon('belge')}</div><div><div class="sayi">${tl(borc('ozalit') + borc('diger'))}</div><div class="baslik">Özalit ve diğer borç</div></div></div>` : ''}
     </div>
+    ${(() => { const n = ciftIsGruplari().length; return n ? `<div class="kutu uyari" style="margin-bottom:14px">${ikon('uyari')}<div><b>${n} yerde aynı iş iki kez yazılmış olabilir.</b> <a href="#/mali/cift">Kontrol et</a></div></div>` : ''; })()}
     ${fiyatsiz ? `<div class="kutu uyari" style="margin-bottom:14px">${ikon('uyari')}<div><b>${fiyatsiz} işin fiyatı yok.</b> İşverenlerin iş başı fiyatını aşağıdaki tabloda yazın; işe özel fiyat iş sayfasından girilir.</div></div>` : ''}
     <div class="secenekler mali-sekme" style="margin-bottom:14px">
       <button data-sekme="isveren" class="${sekme === 'isveren' ? 'secili' : ''}">${ikon('musteri')}İşverenler</button>
