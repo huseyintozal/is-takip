@@ -264,8 +264,9 @@ async function islerYukle(zorla = false) {
 }
 function kenarYaz() {
   if (!D.durum || !D.durum.tek_basina || !$('#kenarFirma') || !IT.isler) return;
-  const n = isverenler().length;
-  $('#kenarFirma').innerHTML = `<b>${IT.isler.length} iş</b>${n} işveren${istemci().kenarEk ? istemci().kenarEk() : ''}<div style="margin-top:8px;opacity:.7">Sürüm ${esc(D.durum.surum)}</div>`;
+  const akt = IT.isler.filter(i => !haricIsveren(i.isveren) && devamEden(i));
+  const n = new Set(akt.map(i => ik(i.isveren))).size;
+  $('#kenarFirma').innerHTML = `<b>${akt.length} devam eden iş</b>${n} işveren${istemci().kenarEk ? istemci().kenarEk() : ''}<div style="margin-top:8px;opacity:.7">Sürüm ${esc(D.durum.surum)}</div>`;
 }
 /* İşveren adı nasıl yazıldıysa öyle saklanır ("Bıyıklı", "BIYIKLI "); gruplama bu anahtarla yapılır. */
 const ik = s => String(s || '').trim().replace(/\s+/g, ' ').toLocaleUpperCase('tr');
@@ -275,6 +276,10 @@ function isverenAdi(anahtar) {         // en çok kullanılan yazılışı
   return Object.entries(say).sort((a, b) => b[1] - a[1])[0]?.[0] || anahtar;
 }
 const isverenler = () => [...new Set(IT.isler.map(i => ik(i.isveren)))].sort(trSirala);
+/* Takip ettiğimiz ama bizim olmayan işverenler: hiçbir toplama girmez, yalnızca kendi sayfasında görünür */
+const HARIC_ISVERENLER = new Set(['MÜNÜR']);
+const haricIsveren = a => HARIC_ISVERENLER.has(ik(a));
+const devamEden = i => { const d = isDurumu(i); return !d.bitti && d.kimde[0] !== 'tamam'; };      // bitti ve tamamlandı sayılmaz
 const isHash = i => `#/is/${encodeURIComponent(i.id)}`;
 
 // ------------------------------------------------------------------ yönlendirme
@@ -303,17 +308,20 @@ async function islerSayfasi(isveren) {
   await islerYukle(true);
   IT.kopyalar = [];
   const s = suzgec();
-  const tum = IT.isler;
-  const kapsam = isveren ? tum.filter(i => ik(i.isveren) === isveren) : tum;
+  const tum = IT.isler.filter(i => !haricIsveren(i.isveren));
+  const kapsam = isveren ? IT.isler.filter(i => ik(i.isveren) === isveren) : tum;
   const say = { musteri: 0, biz: 0, sondaj: 0, lab: 0, tamam: 0, bitti: 0 };
   const fSay = {};
   kapsam.forEach(i => { const d = isDurumu(i); Object.entries(SUZGECLER).forEach(([k, v]) => { if (v.f(i, d)) fSay[k] = (fSay[k] || 0) + 1; }); });
   kapsam.forEach(i => { const d = isDurumu(i); if (d.bitti) say.bitti++; else d.kimde.forEach(k => say[k]++); });
-  const iSay = {}; tum.forEach(i => { iSay[ik(i.isveren)] = (iSay[ik(i.isveren)] || 0) + 1; });
+  const iSay = {}; IT.isler.forEach(i => { if (devamEden(i)) iSay[ik(i.isveren)] = (iSay[ik(i.isveren)] || 0) + 1; });
+  const aktif = tum.filter(devamEden).length;
+  const cipIsv = isverenler().filter(a => iSay[a] || a === isveren);
+  const cip = a => `<button class="cip ${a === isveren ? 'secili' : ''} ${haricIsveren(a) ? 'haric' : ''}" data-isveren="${esc(a)}" ${haricIsveren(a) ? 'title="Toplamlara dahil değil"' : ''}>${esc(isverenAdi(a))} <b>${iSay[a] || 0}</b></button>`;
 
   sayfaYaz(`
     <div class="ust"><div><h1>${isveren ? esc(isverenAdi(isveren)) : 'İşler'}</h1>
-      <div class="alt">${isveren ? `${kapsam.length} iş` : `${tum.length} iş · ${isverenler().length} işveren`}</div></div>
+      <div class="alt">${isveren ? `${kapsam.filter(devamEden).length} devam eden iş${haricIsveren(isveren) ? ' · toplamlara dahil değil' : ''}` : `${aktif} devam eden iş · ${new Set(tum.filter(devamEden).map(i => ik(i.isveren))).size} işveren`}</div></div>
       <div class="bosluk"></div>
       <button class="dugme" id="isAraDugme" title="Ctrl+K">${ikon('ara')}İş ara</button>
       <a class="dugme" href="#/isler/rapor/${encodeURIComponent(isveren)}">${ikon('mesaj')}${isveren ? 'Rapor al' : 'Bütün işverenlerin raporu'}</a>
@@ -323,8 +331,8 @@ async function islerSayfasi(isveren) {
         <div class="simge ${v.renk}">${ikon(v.ikon)}</div><div><div class="sayi">${say[k]}</div><div class="baslik">${v.ad}</div></div></button>`).join('')}
     </div>
     <div class="cipler">
-      <button class="cip ${!isveren ? 'secili' : ''}" data-isveren="">Tümü <b>${tum.length}</b></button>
-      ${isverenler().map(a => `<button class="cip ${a === isveren ? 'secili' : ''}" data-isveren="${esc(a)}">${esc(isverenAdi(a))} <b>${iSay[a]}</b></button>`).join('')}
+      <button class="cip ${!isveren ? 'secili' : ''}" data-isveren="">Tümü <b>${aktif}</b></button>
+      ${cipIsv.filter(a => !haricIsveren(a)).map(cip).join('')}${cipIsv.filter(haricIsveren).map(cip).join('')}
     </div>
     <div class="kart">
       <div class="suzgec-satiri yapiskan" id="suzgecSatiri">
@@ -403,7 +411,7 @@ const SUTUNLAR = ['mimari', 'evrak', 'zemin_degeri', 'geo', 'bina_yikildi', 'son
 function tabloCiz(isveren) {
   const s = suzgec();
   const q = katla(s.ara.trim());
-  let liste = IT.isler.filter(i => !isveren || ik(i.isveren) === isveren).map(i => ({ i, d: isDurumu(i) }));
+  let liste = IT.isler.filter(i => isveren ? ik(i.isveren) === isveren : !haricIsveren(i.isveren)).map(i => ({ i, d: isDurumu(i) }));
   if (s.kimde === 'bitti' || s.kimde === 'bitti_eski') liste = liste.filter(x => x.d.bitti);       // "Bitti" sekmesi
   else {
     liste = liste.filter(x => !x.d.bitti);                         // biten işler listeden çıkar
@@ -916,7 +924,7 @@ async function raporSayfasi(isveren) {
   await islerYukle(true);
   IT.kopyalar = [];
   const baslikli = depoOku('raporBaslik', true);
-  const isler = isveren ? IT.isler.filter(i => ik(i.isveren) === isveren) : IT.isler;
+  const isler = isveren ? IT.isler.filter(i => ik(i.isveren) === isveren) : IT.isler.filter(i => !haricIsveren(i.isveren));
   const r = raporMetinleri(isler, isveren, baslikli);
   const hepsi = [...r.musteri.map(x => x.metin), r.sondaj, r.lab, r.biz ? 'BİZDE:\n\n' + r.biz : '', r.kapanis ? 'KAPANIŞ:\n\n' + r.kapanis : ''].filter(Boolean).join('\n\n— — —\n\n');
   const bolumKart = (baslik, aciklama, metin, sinif = '') => `<div class="kart rapor-bolum">

@@ -145,3 +145,4 @@ table.isler .ms-not b { font-weight: 600; }
 
 /* sondaj süzgecinde sondajcı çipleri */
 .sondajci-cipler { padding: 10px 16px; margin: 0; align-items: center; border-bottom: 1px solid var(--cizgi); }
+.cip.haric { border-style: dashed; opacity: .75; }
